@@ -1691,6 +1691,35 @@ delete pi;
 ```
 - 適用時機：Runtime Decision (執行期才決定)、需要比 Local Variable (區域變數) 更長的生命週期。
 
+#### 補充：`new` 到底做了什麼？
+`new` 一次做兩件事：**配置記憶體**，再**在那塊記憶體上建立物件**，最後回傳指向這個物件的**指標**。
+```cpp
+int* p = new int(42);
+```
+1. **Allocate (配置)**：在 Heap (堆積) 上要一塊大小足夠放 `int` 的記憶體。
+2. **Construct (建構／初始化)**：把那塊記憶體初始化成 `42`；若型別是 class／struct，這一步會呼叫 Constructor (建構子)。
+3. **Return (回傳)**：回傳那塊記憶體的位址，型別是 `int*`。
+
+- **C++ 的「物件」不只是 class**：C++ 的 Object (物件) 是指「一塊有型別的記憶體」，所以 `new int` 建立的 `int` 也是物件。
+- **這個物件沒有名字**：`p` 是 Stack (堆疊) 上的指標變數，真正的 `int` 物件在 Heap 上、沒有名字，**只能透過指標找到它**。若先 `p = nullptr;` 而沒有 `delete`，就再也找不到它 → Memory Leak (記憶體洩漏)。
+- **生命週期由你控制**：
+
+| | 一般變數 `int a = 5;` | `new int(5)` |
+|---|---|---|
+| 位置 | Stack | Heap |
+| 何時消失 | 離開所在範圍時自動消失 | **直到你 `delete` 為止** |
+
+- **初始化的差別**：
+```cpp
+new int;       // 有建立物件，但值是垃圾值（未初始化）
+new int();     // 值初始化成 0
+new int(7);    // 7
+new int[5];    // 5 個 int，都是垃圾值
+new int[5]{};  // 5 個 int，全部是 0
+```
+- **與 `delete` 對應**：`delete p;` 也是兩步，順序與 `new` 相反：先 Destroy (解構，class 會呼叫 Destructor (解構子))，再釋放記憶體。
+- **與 Java／Python 的差別**：Java 的 `new` 物件由 Garbage Collector (垃圾回收) 自動回收；C++ 沒有垃圾回收，**每個 `new` 都必須有一個對應的 `delete`**。現代 C++ 通常改用 `std::vector` 或 `std::unique_ptr`，讓釋放自動發生。
+
 ### `delete`：Free One Variable (釋放單一變數)
 ```cpp
 int* p = new int(5);
@@ -1804,6 +1833,35 @@ cout << p.age;             // 20
 - **Purpose (目的)**：把相關資料 Group (組合) 成一個自訂型別，像一筆 Mini Record (小型紀錄)。
 - **Default Behavior (預設行為)**：`struct` 的 Member (成員) 預設為 `public`，可直接存取。
 
+#### 補充：為什麼使用 struct 不用加 `new`？
+在 C++ 裡，**建立物件不一定要用 `new`**。`new` 只是其中一種方式，意思是「把物件放在 Heap (堆積)，而且由我自己管理它的生命週期」。
+
+```cpp
+Person p = {"Amy", 20};              // ① 直接宣告：物件在 Stack (堆疊)
+Person* q = new Person{"Dave", 25};  // ② new：物件在 Heap (堆積)
+delete q;
+```
+| | `Person p = {...};` | `new Person{...}` |
+|---|---|---|
+| 物件在哪 | Stack | Heap |
+| 得到什麼 | **物件本身**，有名字 `p` | **指標** `Person*`，物件沒有名字 |
+| 存取 | `p.age` | `q->age` |
+| 何時消失 | 離開範圍時**自動**消失 | 直到你 `delete` |
+| 需要 delete？ | 不用 | 一定要 |
+
+- 第 ① 種寫法和 `int a = 5;` 是同一回事：`struct` 是自訂型別，用法和 `int`、`double` 一樣，宣告就會建立物件。寫 `int a = 5;` 不會寫 `new int`，寫 `Person p;` 也不用寫 `new Person`。
+- **為什麼會覺得「應該要 new」？** 可能是受 Java、C#、JavaScript 影響。這些語言的 class 物件**一律放在 Heap**，變數只是參考，所以一定要 `new`：
+  ```java
+  Person p = new Person();   // Java：class 物件一定要 new
+  Person p;                  // 只宣告了一個「參考」，沒有物件（null）
+  ```
+  C++ 則讓你選擇：物件可以直接當變數放在 Stack，也可以用 `new` 放在 Heap。
+- **什麼時候才需要 `new`？**
+  - 大小要到執行期才知道：`new Person[n];`（`n` 為使用者輸入）。
+  - 物件要活得比函式久：例如函式建立物件交給呼叫者（如本週 `makearr()`）。
+  - 物件很大：Stack 空間有限，超大陣列可能造成 Stack Overflow (堆疊溢位)。
+- 其他情況**優先用一般宣告**，比較簡單，也不會忘記 `delete`；需要動態大小時，現代 C++ 也比較常用 `vector<Person>`，它內部會幫你 `new`/`delete`。
+
 ### Declaring & Using struct (宣告與使用結構)
 ```cpp
 Person p = {"Alice", 30};  // Initializer List (初始化列表) {...}
@@ -1826,6 +1884,158 @@ cout << p->name;                      // Dave；指標用 -> 存取
 delete p;
 ```
 - `p->name` 等同 `(*p).name`（見 W13 Struct Pointers）。
+
+#### 補充：用 `->` 讀取 struct 陣列內的物件
+關鍵是先判斷：**目前拿到的是「struct 本身」還是「指向 struct 的指標」**。struct 本身用 `.`，指標用 `->`。
+
+**情況一：指標指向 struct 陣列**（最常見，如 `new Person[n]` 或陣列名稱退化成指標）
+```cpp
+Person* arr = new Person[3]{{"Amy", 20}, {"Bob", 21}, {"Ivy", 22}};
+
+cout << arr[1].name;       // Bob   ① arr[1] 是 struct 本身 → 用 .
+cout << (arr + 1)->name;   // Bob   ② arr + 1 是指標 → 用 ->
+cout << (*(arr + 1)).name; // Bob   ③ 先解參考成 struct，再用 .
+
+delete[] arr;
+```
+三種寫法完全等價，因為 `arr[i]` 等同 `*(arr + i)`（都是 struct），而 `p->x` 等同 `(*p).x`。
+
+| 運算式 | 型別 | 存取成員 |
+|---|---|---|
+| `arr` | `Person*` | `arr->name`（第 0 個元素） |
+| `arr + i` | `Person*` | `(arr + i)->name` |
+| `arr[i]` | `Person` | `arr[i].name` |
+
+⚠️ 常見錯誤：
+- `arr[i]->name`：編譯錯誤，`arr[i]` 已經是 struct 本身，不是指標。
+- `arr + i->name`：優先順序錯誤，`->` 會先結合，必須寫成 `(arr + i)->name`。
+
+**情況二：用指標走訪 struct 陣列**（`->` 最自然的用法）
+```cpp
+Person people[3] = {{"Amy", 20}, {"Bob", 21}, {"Ivy", 22}};
+
+for (Person* p = people; p < people + 3; ++p)
+    cout << p->name << " " << p->age << "\n";
+```
+- `++p` 每次往後移一個 `Person` 的大小（不是 1 byte），剛好指到下一筆。
+
+**情況三：Array of Pointers (指標陣列)**：陣列的每個元素**本身就是指標**，`arr[i]` 是指標，要用 `->`
+```cpp
+Person* list[2];                   // 2 個 Person*
+list[0] = new Person{"Dave", 25};
+list[1] = new Person{"Eve", 30};
+
+cout << list[1]->name;             // Eve   list[1] 是 Person* → 用 ->
+
+for (int i = 0; i < 2; i++)
+    delete list[i];                // 每個都要個別 delete
+```
+
+**三種情況對照**
+| 宣告 | `x[i]` 的型別 | 讀成員 |
+|---|---|---|
+| `Person arr[3];` | `Person` | `arr[i].name` |
+| `Person* arr = new Person[3];` | `Person` | `arr[i].name` 或 `(arr+i)->name` |
+| `Person* arr[3];`（指標陣列） | `Person*` | `arr[i]->name` |
+
+判斷方法：看 `x[i]` 的型別，是 struct 就用 `.`，是指標就用 `->`。
+
+#### 補充：`Type arr[3]` vs. `Type* arr[3]`
+差別在**陣列格子裡放的東西**：`Type arr[3]` 每格放**物件本身**；`Type* arr[3]` 每格放**指標（位址）**，物件在別的地方。
+
+記憶體示意（以 `Person` 為例）：
+```text
+Person arr[3];                       ← 3 個 Person 連續排在一起
+┌──────────┬──────────┬──────────┐
+│ Amy, 20  │ Bob, 21  │ Ivy, 22  │
+└──────────┴──────────┴──────────┘
+
+Person* arr[3];                      ← 3 個指標連續排在一起，物件在別處
+┌────────┬────────┬────────┐
+│   ●    │   ●    │ nullptr│
+└───┼────┴───┼────┴────────┘
+    ▼        ▼
+┌─────────┐ ┌─────────┐
+│ Amy, 20 │ │ Bob, 21 │              ← 各自用 new 建立（或指向既有變數）
+└─────────┘ └─────────┘
+```
+
+| | `Person arr[3];` | `Person* arr[3];` |
+|---|---|---|
+| 每格存什麼 | `Person` 物件 | `Person*` 位址 |
+| 宣告時有物件嗎？ | **有**，3 個物件已建立 | **沒有**，只有 3 個指標（內容是垃圾值） |
+| 讀成員 | `arr[i].name` | `arr[i]->name` |
+| 每格大小 | `sizeof(Person)` | `sizeof(Person*)`，通常 8 bytes |
+| 可以是「空的」嗎？ | 不行，每格都是物件 | 可以，設成 `nullptr` 表示沒有物件 |
+| 需要 delete？ | 不用 | 若是 `new` 出來的，每格都要 `delete` |
+
+```cpp
+// ① 物件陣列：宣告完就能用
+Person a[3] = {{"Amy", 20}, {"Bob", 21}, {"Ivy", 22}};
+cout << a[0].name;              // Amy
+
+// ② 指標陣列：要先讓每個指標指向物件才能用
+Person* b[3] = {nullptr, nullptr, nullptr};   // 先初始化，避免垃圾指標
+b[0] = new Person{"Amy", 20};
+b[1] = &a[1];                   // 也可以指向既有物件（這個不用 delete）
+cout << b[0]->name;             // Amy
+if (b[2]) cout << b[2]->name;   // 空的就跳過
+delete b[0];                    // 只 delete 用 new 建立的
+```
+
+**指標陣列的用途**
+- **可以留空位**：用 `nullptr` 表示「這格沒有資料」。
+- **交換／排序比較快**：只交換指標（8 bytes），不必搬動整個大型 struct。
+- **多個陣列共用同一個物件**：不同指標指向同一物件，改一次大家都看得到。
+- **動態二維陣列**：本週的 `int** m = new int*[rows];` 就是動態版的指標陣列，每格指向一列。
+
+**別跟 `Type (*arr)[3]` 搞混**
+```cpp
+Person* arr[3];     // 指標陣列：3 個 Person*（[] 優先於 *）
+Person (*arr)[3];   // 陣列指標：1 個指標，指向「含 3 個 Person 的陣列」
+```
+- 讀法：從變數名稱往外讀，`[]` 比 `*` 優先。`*arr[3]` → arr 是含 3 個元素的陣列，元素是指標；`(*arr)[3]` → arr 是一個指標，指向含 3 個元素的陣列。後者課程中很少用，認得就好。
+
+#### 補充：`int* arr[3]` 與 `Person* arr[3]` 的資料結構相同嗎？
+**記憶體佈局相同，型別不同。**
+
+相同：都是「3 個位址」排在一起。不管 `Person` 多大，`Person*` 都只存一個位址。
+```text
+int* arr[3];             Person* arr[3];
+┌──────┬──────┬──────┐   ┌──────┬──────┬──────┐
+│ addr │ addr │ addr │   │ addr │ addr │ addr │
+└──────┴──────┴──────┘   └──────┴──────┴──────┘
+ 8 B    8 B    8 B        8 B    8 B    8 B
+```
+```cpp
+cout << sizeof(int*)     << " " << sizeof(Person*);      // 8 8   （64 位元系統）
+cout << sizeof(int* [3]) << " " << sizeof(Person* [3]);  // 24 24
+```
+（嚴格來說 C++ 標準沒有保證所有指標型別一樣大，但一般電腦上都是 4 或 8 bytes。）
+
+不同：型別告訴編譯器「位址指向的那塊記憶體要怎麼解讀」。
+
+| | `int* arr[3]` | `Person* arr[3]` |
+|---|---|---|
+| `*arr[i]` 得到 | `int` | `Person` |
+| 存取方式 | `*arr[i]` | `arr[i]->name`、`arr[i]->age` |
+| `arr[i] + 1` 移動多少 | `sizeof(int)`，通常 4 bytes | `sizeof(Person)` |
+| 能否互相指定 | ✗ | ✗ |
+
+```cpp
+int x = 5;
+Person p{"Amy", 20};
+
+int*    a[3] = {&x};
+Person* b[3] = {&p};
+
+cout << *a[0];          // 5
+cout << b[0]->name;     // Amy
+// a[0] = &p;           // ❌ 編譯錯誤：不能把 Person* 放進 int*
+// cout << a[0]->age;   // ❌ int 沒有成員
+```
+- **結論**：資料結構相同（含 3 個指標的陣列）；型別不同，決定解參考後得到什麼、能不能用 `->`、指標運算一次移動幾個 bytes。
+- 這就是 W13 的 Type Safety (型別安全)：位址本身只是數字，型別讓編譯器知道怎麼正確使用它。`void*` 是例外：只有位址、沒有型別資訊，所以不能直接解參考，必須先轉型。
 
 ### Dynamic Arrays of Structs (動態結構陣列)
 ```cpp
